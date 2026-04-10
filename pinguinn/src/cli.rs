@@ -36,6 +36,12 @@ pub struct CliArgs {
         default_value = "1"
     )]
     pub mode: u16,
+
+    #[arg(
+        long,
+        help = "Path to keypair JSON file for QUIC identity (default: random ephemeral)"
+    )]
+    pub keypair: Option<String>,
 }
 
 pub fn parse_args() -> CliArgs {

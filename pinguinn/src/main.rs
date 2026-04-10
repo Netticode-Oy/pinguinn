@@ -6,6 +6,7 @@ use pinguinn::{
 };
 use quinn::Endpoint;
 use solana_sdk::signature::Keypair;
+use solana_sdk::signer::keypair::read_keypair_file;
 use std::net::SocketAddr;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -65,10 +66,9 @@ impl Node {
             }
             sleep(Duration::from_millis(1000));
         }
-        println!(
-            "LOOP DEAD IP{:?} QUIC_RTT:{:?}",
-            self.ip_addr, self.quic_delay
-        );
+        if self.quic_delay == 0 {
+            println!("QUIC FAIL IP{:?}", self.ip_addr);
+        }
     }
 
     async fn native_ping(&mut self) {
@@ -143,17 +143,22 @@ async fn main() {
     rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .expect("failed to install rustls crypto provider");
-    //Creating a single QUIC endpoint for all nodes
 
-    let keypair = Keypair::new();
+    //Parsing CLI args
+    let args = parse_args();
+
+    //Creating a single QUIC endpoint for all nodes
+    let keypair = match &args.keypair {
+        Some(path) => read_keypair_file(path)
+            .unwrap_or_else(|e| panic!("Failed to read keypair {path}: {e}")),
+        None => Keypair::new(),
+    };
+    println!("QUIC identity: {:?}", solana_sdk::signer::Signer::pubkey(&keypair));
     let client_cert: Arc<QuicClientCertificate> = Arc::new(QuicClientCertificate::new(&keypair));
     let bind_addr: SocketAddr = "0.0.0.0:0".parse().unwrap();
     let client_config: quinn::ClientConfig = create_client_config(client_cert, false);
     let quic_endpoint: Arc<Endpoint> =
         Arc::new(create_client_endpoint(bind_addr, client_config).unwrap());
-
-    //Parsing CLI args
-    let args = parse_args();
 
     //
     let (quic_tx, mut quic_rx) = mpsc::channel::<u128>(args.concurrent_connections);
@@ -270,12 +275,11 @@ async fn main() {
                 let semaphore_clone = icmp_semaphore.clone();
                 let node_m = node.clone();
                 let tx_clone = icmp_tx.clone();
-                let endpoint_clone = quic_endpoint.clone();
                 icmp_handles.spawn(tokio::spawn(async move {
                     let _permit = semaphore_clone.acquire().await.unwrap();
                     let mut locked_node = node_m.lock().await;
-                    locked_node.quic_ping(endpoint_clone).await;
-                    let _ = tx_clone.send(locked_node.quic_delay).await;
+                    locked_node.native_ping().await;
+                    let _ = tx_clone.send(locked_node.delay).await;
                     drop(_permit);
                 }));
             }
